@@ -18,6 +18,7 @@ import inspect
 import tokenize
 import ast
 import numbers
+import numpy as np
 from patsy import PatsyError
 from patsy.util import PushbackAdapter, no_pickling, assert_no_pickling
 from patsy.tokens import pretty_untokenize, normalize_token_spacing, python_tokenize
@@ -53,6 +54,15 @@ class VarLookupDict(object):
                 return d[key]
             except KeyError:
                 pass
+            except ValueError:
+                # NumPy structured arrays raise ValueError for missing fields.
+                if not (
+                    isinstance(d, np.ndarray)
+                    and d.dtype.fields is not None
+                    and isinstance(key, str)
+                    and key not in d.dtype.fields
+                ):
+                    raise
         raise KeyError(key)
 
     def __setitem__(self, key, value):
