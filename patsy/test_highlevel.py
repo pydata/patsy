@@ -681,6 +681,8 @@ def test_categorical():
 def test_builtins():
     data = {"x": [1, 2, 3], "y": [4, 5, 6], "a b c": [10, 20, 30]}
     t("0 + I(x + y)", data, 0, True, [[1], [2], [3], [4], [5], [6]], ["I(x + y)"])
+    records = np.array([(1.0, 2), (3.0, 4)], dtype=[("x", float), ("y", int)])
+    t("0 + I(x + y)", records, 0, True, [[3], [7]], ["I(x + y)"])
     t(
         "Q('a b c')",
         data,
