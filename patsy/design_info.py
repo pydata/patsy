@@ -1109,6 +1109,10 @@ class DesignMatrix(np.ndarray):
        A :class:`DesignInfo` object containing metadata about this design
        matrix.
 
+    :func:`copy.deepcopy` copies the matrix data but shares the original
+    :class:`DesignInfo`, which may contain information about the evaluation
+    environment.
+
     This class also defines a fancy __repr__ method with labeled
     columns. Otherwise it is identical to a regular numpy ndarray.
 
@@ -1265,6 +1269,12 @@ class DesignMatrix(np.ndarray):
     # object to keep the design_info (they may have different columns!), or
     # anything fancy like that.
 
+    def __deepcopy__(self, memo):
+        result = super().__deepcopy__(memo)
+        if hasattr(self, "design_info"):
+            result.design_info = self.design_info
+        return result
+
     __reduce__ = no_pickling
 
 
@@ -1316,3 +1326,16 @@ def test_design_matrix():
     repr(DesignMatrix(np.zeros((1, 0))))
     repr(DesignMatrix(np.zeros((0, 1))))
     repr(DesignMatrix(np.zeros((0, 0))))
+
+
+def test_design_matrix_deepcopy():
+    from copy import deepcopy
+
+    matrix = DesignMatrix([[1, 2]], DesignInfo(["x", "y"]))
+    copied = deepcopy(matrix)
+    assert copied.design_info is matrix.design_info
+    assert np.array_equal(copied, matrix)
+    copied[0, 0] = 3
+    assert matrix[0, 0] == 1
+
+    assert not hasattr(deepcopy(matrix[:, :1]), "design_info")
