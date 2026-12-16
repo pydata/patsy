@@ -400,30 +400,34 @@ def _eval_python_expr(evaluator, tree):
     return IntermediateExpr(False, None, False, [Term([factor])])
 
 
+_BUILTIN_EVALUATORS = {
+    ("~", 2): _eval_any_tilde,
+    ("~", 1): _eval_any_tilde,
+    ("+", 2): _eval_binary_plus,
+    ("-", 2): _eval_binary_minus,
+    ("*", 2): _eval_binary_prod,
+    ("/", 2): _eval_binary_div,
+    (":", 2): _eval_binary_interact,
+    ("**", 2): _eval_binary_power,
+    ("+", 1): _eval_unary_plus,
+    ("-", 1): _eval_unary_minus,
+    ("ZERO", 0): _eval_zero,
+    ("ONE", 0): _eval_one,
+    ("NUMBER", 0): _eval_number,
+    ("PYTHON_EXPR", 0): _eval_python_expr,
+}
+
+
 class Evaluator(object):
     def __init__(self):
         self._evaluators = {}
-        self.add_op("~", 2, _eval_any_tilde)
-        self.add_op("~", 1, _eval_any_tilde)
-
-        self.add_op("+", 2, _eval_binary_plus)
-        self.add_op("-", 2, _eval_binary_minus)
-        self.add_op("*", 2, _eval_binary_prod)
-        self.add_op("/", 2, _eval_binary_div)
-        self.add_op(":", 2, _eval_binary_interact)
-        self.add_op("**", 2, _eval_binary_power)
-
-        self.add_op("+", 1, _eval_unary_plus)
-        self.add_op("-", 1, _eval_unary_minus)
-
-        self.add_op("ZERO", 0, _eval_zero)
-        self.add_op("ONE", 0, _eval_one)
-        self.add_op("NUMBER", 0, _eval_number)
-        self.add_op("PYTHON_EXPR", 0, _eval_python_expr)
+        for (op, arity), fn in _BUILTIN_EVALUATORS.items():
+            self.add_op(op, arity, fn)
 
         # Not used by Patsy -- provided for the convenience of eventual
         # user-defined operators.
         self.stash = {}
+        self._child_cache = None
 
     # This should not be considered a public API yet (to use for actually
     # adding new operator semantics) because I wrote in some of the relevant
@@ -431,16 +435,24 @@ class Evaluator(object):
     def add_op(self, op, arity, evaluator):
         self._evaluators[op, arity] = evaluator
 
-    def eval(self, tree, require_evalexpr=True):
-        result = None
-        assert isinstance(tree, ParseNode)
-        key = (tree.type, len(tree.args))
-        if key not in self._evaluators:
-            raise PatsyError(
-                "I don't know how to evaluate this '%s' operator" % (tree.type,),
-                tree.token,
-            )
-        result = self._evaluators[key](self, tree)
+    def _children_to_eval(self, node, key):
+        if self._evaluators[key] is not _BUILTIN_EVALUATORS.get(key):
+            return ()
+        if key in (("~", 2), ("*", 2), ("/", 2), (":", 2)):
+            return tuple(node.args)
+        if key == ("+", 2):
+            if node.args[1].type == "ZERO":
+                return (node.args[0],)
+            return tuple(node.args)
+        if key == ("-", 2):
+            if node.args[1].type in ("ZERO", "ONE"):
+                return (node.args[0],)
+            return tuple(node.args)
+        if key in (("~", 1), ("**", 2), ("+", 1)):
+            return (node.args[0],)
+        return ()
+
+    def _check_result(self, result, tree, require_evalexpr):
         if require_evalexpr and not isinstance(result, IntermediateExpr):
             if isinstance(result, ModelDesc):
                 raise PatsyError(
@@ -453,7 +465,51 @@ class Evaluator(object):
                     "handle",
                     tree,
                 )
-        return result
+
+    def eval(self, tree, require_evalexpr=True):
+        assert isinstance(tree, ParseNode)
+        if self._child_cache is not None:
+            entry = self._child_cache.get(id(tree))
+            if entry is not None and entry[0] is tree:
+                result = entry[1]
+                self._check_result(result, tree, require_evalexpr)
+                return result
+
+        stack = [(tree, require_evalexpr, None)]
+        values = []
+        while stack:
+            node, req_ee, children = stack.pop()
+            assert isinstance(node, ParseNode)
+            key = (node.type, len(node.args))
+            if key not in self._evaluators:
+                raise PatsyError(
+                    "I don't know how to evaluate this '%s' operator" % (node.type,),
+                    node.token,
+                )
+            if children is None:
+                children = self._children_to_eval(node, key)
+                if children:
+                    stack.append((node, req_ee, children))
+                    for child in reversed(children):
+                        stack.append((child, True, None))
+                    continue
+            if children:
+                n = len(children)
+                child_vals = values[-n:]
+                del values[-n:]
+                child_cache = {id(c): (c, v) for c, v in zip(children, child_vals)}
+            else:
+                child_cache = None
+            old_cache = self._child_cache
+            self._child_cache = child_cache
+            try:
+                result = self._evaluators[key](self, node)
+            finally:
+                self._child_cache = old_cache
+            self._check_result(result, node, req_ee)
+            values.append(result)
+        assert len(values) == 1
+        return values[0]
 
 
 #############
@@ -666,3 +722,28 @@ def test_formula_factor_origin():
     desc = ModelDesc.from_formula("a + b")
     assert desc.rhs_termlist[1].factors[0].origin == Origin("a + b", 0, 1)
     assert desc.rhs_termlist[2].factors[0].origin == Origin("a + b", 4, 5)
+
+
+def test_evaluator_custom_op_reeval():
+    from patsy.infix_parser import Operator
+
+    ev = Evaluator()
+    calls = []
+
+    def custom_pipe(evaluator, tree):
+        evaluator.eval(tree.args[0])
+        evaluator.stash["second"] = True
+        return evaluator.eval(tree.args[0])
+
+    def custom_leaf(evaluator, tree):
+        second = evaluator.stash.get("second", False)
+        calls.append(second)
+        name = "b" if second else "a"
+        return IntermediateExpr(False, None, False, [Term([EvalFactor(name)])])
+
+    ev.add_op("|", 2, custom_pipe)
+    ev.add_op("PYTHON_EXPR", 0, custom_leaf)
+    tree = parse_formula("x | y", extra_operators=[Operator("|", 2, 250)])
+    desc = ev.eval(tree, require_evalexpr=False)
+    assert calls == [False, True]
+    assert desc.rhs_termlist == [INTERCEPT, Term([EvalFactor("b")])]
