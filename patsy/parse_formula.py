@@ -24,15 +24,6 @@ from patsy.util import PushbackAdapter
 _atomic_token_types = ["PYTHON_EXPR", "ZERO", "ONE", "NUMBER"]
 
 
-def _is_a(f, v):
-    try:
-        f(v)
-    except ValueError:
-        return False
-    else:
-        return True
-
-
 # Helper function for _tokenize_formula:
 def _read_python_expr(it, end_tokens):
     # Read out a full python expression, stopping when we hit an
@@ -62,7 +53,7 @@ def _read_python_expr(it, end_tokens):
             token_type = "ZERO"
         elif expr_text == "1":
             token_type = "ONE"
-        elif _is_a(int, expr_text) or _is_a(float, expr_text):
+        elif len(pytypes) == 1 and pytypes[0] == tokenize.NUMBER:
             token_type = "NUMBER"
         else:
             token_type = "PYTHON_EXPR"
@@ -183,6 +174,7 @@ _parser_tests = {
     "a+b / c": ["~", ["+", "a", ["/", "b", "c"]]],
     "~ a": ["~", "a"],
     "-1": ["~", ["-", "1"]],
+    "a + inf + nan": ["~", ["+", ["+", "a", "inf"], "nan"]],
 }
 
 
