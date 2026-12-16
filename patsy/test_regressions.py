@@ -5,7 +5,18 @@
 # Regression tests for fixed bugs (when not otherwise better covered somewhere
 # else)
 
-from patsy import EvalEnvironment, dmatrix, build_design_matrices, PatsyError, Origin
+from patsy import (
+    EvalEnvironment,
+    EvalFactor,
+    INTERCEPT,
+    ModelDesc,
+    Origin,
+    PatsyError,
+    Term,
+    build_design_matrices,
+    dmatrices,
+    dmatrix,
+)
 
 
 def test_issue_11():
@@ -22,3 +33,13 @@ def test_issue_11():
         assert e.origin == Origin(formula, 0, 4)
     else:
         assert False
+
+
+def test_issue_118():
+    for name in ("inf", "Inf", "nan", "NaN", "infinity"):
+        md = ModelDesc.from_formula(f"{name} ~ x")
+        assert md.lhs_termlist == [Term([EvalFactor(name)])]
+        assert md.rhs_termlist == [INTERCEPT, Term([EvalFactor("x")])]
+        lhs, rhs = dmatrices(f"{name} ~ x", {name: [1.0, 2.0], "x": [3.0, 4.0]})
+        assert lhs.shape == (2, 1)
+        assert rhs.shape == (2, 2)
