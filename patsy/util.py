@@ -647,6 +647,8 @@ def test_SortAnythingKey():
 # NaN checking functions that work on arbitrary objects, on old Python
 # versions (math.isnan is only in 2.6+), etc.
 def safe_scalar_isnan(x):
+    if have_pandas and hasattr(pandas, "NA") and x is pandas.NA:
+        return True
     try:
         return np.isnan(float(x))
     except (TypeError, ValueError, NotImplementedError):
