@@ -997,3 +997,16 @@ def test_NAActioon_pandas_string_index():
     dm2 = dmatrix(di, data2, 0, return_type="dataframe")
     assert np.allclose(dm2, [[1.0, 6.0, 4.0], [1.0, 7.0, 5.0]])
     assert list(dm2.columns) == ["Intercept", "x", "z"]
+
+
+@pytest.mark.skipif(
+    not have_pandas or not hasattr(pandas, "NA"), reason="needs pandas.NA"
+)
+def test_categorical_pandas_na():
+    data = pandas.DataFrame({"a": ["x", pandas.NA, "y"]}, dtype=object)
+    result = dmatrix("0 + a", data, return_type="dataframe")
+    assert list(result.index) == [0, 2]
+    assert list(result.columns) == ["a[x]", "a[y]"]
+    np.testing.assert_array_equal(result.values, np.eye(2))
+    with pytest.raises(PatsyError, match="missing values"):
+        dmatrix("0 + a", data, NA_action="raise")
