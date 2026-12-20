@@ -248,6 +248,16 @@ that simply returns its input. (Hence the name: it's the Identity
 function.) This means you can use ``I(x1 + x2)`` inside a formula to
 represent the sum of ``x1`` and ``x2``.
 
+For example, to fit a full quadratic model with three numerical
+predictors, use the following right-hand side::
+
+    (x1 + x2 + x3) ** 2 + I(x1 ** 2) + I(x2 ** 2) + I(x3 ** 2)
+
+The first ``** 2`` expands the three main effects and their pairwise
+interactions. It does not square the predictors. Inside each ``I()``,
+Python evaluates ``** 2`` elementwise on the input array. With the
+default intercept, the resulting design matrix has ten columns.
+
 .. note::
 
    The above plays a bit fast-and-loose with the distinction
