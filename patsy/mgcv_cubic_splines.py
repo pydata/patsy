@@ -74,7 +74,10 @@ def _map_cyclic(x, lbound, ubound):
             "less than ubound (%r)." % (lbound, ubound)
         )
 
-    x = np.copy(x)
+    # Mapped coordinates are generally fractional, so integer input must
+    # be promoted before writing them back (otherwise they truncate).
+    dtype = np.result_type(x, np.float64) if np.asarray(x).dtype.kind in "biu" else None
+    x = np.array(x, dtype=dtype, copy=True)
     x[x > ubound] = lbound + (x[x > ubound] - ubound) % (ubound - lbound)
     x[x < lbound] = ubound - (lbound - x[x < lbound]) % (ubound - lbound)
 
@@ -88,6 +91,15 @@ def test__map_cyclic():
     mapped_x = _map_cyclic(x, 2.1, 3.6)
     assert np.allclose(x, x_orig)
     assert np.allclose(mapped_x, expected_mapped_x)
+
+
+def test__map_cyclic_integer_input():
+    # Integer coordinates must give the same mapped values as floats, even
+    # when the bounds (and hence the period) are fractional.
+    x = np.arange(-1, 6)
+    mapped_x = _map_cyclic(x, 0.1, 3.4)
+    assert np.allclose(mapped_x, _map_cyclic(x.astype(float), 0.1, 3.4))
+    assert np.array_equal(x, np.arange(-1, 6))
 
 
 def test__map_cyclic_errors():
