@@ -399,6 +399,9 @@ def linear_constraint(constraint_like, variable_names):
                 idx = variable_names.index(name)
             elif isinstance(name, int):
                 idx = name
+                # Resolve negative aliases before checking for duplicate columns.
+                if -len(variable_names) <= idx < 0:
+                    idx += len(variable_names)
             else:
                 raise ValueError("unrecognized variable name/index %r" % (name,))
             if idx in used:
@@ -552,6 +555,19 @@ _parse_eval_error_tests = [
     "a = 1, a + <(a = b)>, c",
     "a = 1, <(a, b)> + 2, c",
 ]
+
+
+def test_linear_constraint_duplicate_negative_index():
+    import pytest
+
+    from patsy import DesignInfo
+
+    design_info = DesignInfo(["a", "b"])
+    for constraints in ({"b": 2, -1: 1}, {-1: 1, 1: 2}):
+        with pytest.raises(ValueError, match="duplicated constraint on 'b'"):
+            design_info.linear_constraint(constraints)
+
+    _check_lincon({"a": 2, -1: 3}, ["a", "b"], [[1, 0], [0, 1]], [[2], [3]])
 
 
 def test_eval_errors():
