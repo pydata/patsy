@@ -493,6 +493,8 @@ class DesignInfo(object):
         if isinstance(columns_specifier, slice):
             return columns_specifier
         if np.issubdtype(type(columns_specifier), np.integer):
+            if columns_specifier == -1:
+                return slice(-1, None)
             return slice(columns_specifier, columns_specifier + 1)
         if self.term_slices is not None and columns_specifier in self.term_slices:
             return self.term_slices[columns_specifier]
@@ -713,6 +715,13 @@ class DesignInfo(object):
         return DesignInfo(column_names)
 
     __getstate__ = no_pickling
+
+
+def test_DesignInfo_slice_last_column():
+    di = DesignInfo(["a", "b", "c"])
+    matrix = np.array([[1, 2, 3], [4, 5, 6]])
+    for index in (-1, np.int64(-1)):
+        np.testing.assert_array_equal(matrix[:, di.slice(index)], [[3], [6]])
 
 
 def test_DesignInfo():
