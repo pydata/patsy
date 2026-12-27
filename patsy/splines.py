@@ -36,7 +36,7 @@ def _eval_bspline_basis(x, knots, degree):
     # to handle them differently. I don't know why yet. So until we understand
     # this and decide what to do with it, I'm going to play it safe and
     # disallow such points.
-    if np.min(x) < np.min(knots) or np.max(x) > np.max(knots):
+    if np.any(x < np.min(knots)) or np.any(x > np.max(knots)):
         raise NotImplementedError(
             "some data points fall outside the "
             "outermost knots, and I'm not sure how "
@@ -60,6 +60,8 @@ def _eval_bspline_basis(x, knots, degree):
         coefs = np.zeros((n_bases,))
         coefs[i] = 1
         basis[:, i] = splev(x, (knots, coefs, degree))
+    # For degree zero, splev assigns NaNs to the last interval.
+    basis[np.isnan(x), :] = np.nan
     return basis
 
 
@@ -126,7 +128,8 @@ class BS(object):
     :ref:`stateful-transforms`). If ``knots``, ``lower_bound``, or
     ``upper_bound`` are not specified, they will be calculated from the data
     and then the chosen values will be remembered and re-used for prediction
-    from the fitted model.
+    from the fitted model. Missing values are ignored when choosing knots
+    and bounds, but remain missing in the basis for normal NA handling.
 
     Using this function requires scipy be installed.
 
@@ -190,6 +193,12 @@ class BS(object):
 
         # These are guaranteed to all be 1d vectors by the code above
         x = np.concatenate(tmp["xs"])
+        # Learn knots from observed values without changing the rows in transform.
+        missing = np.isnan(x)
+        if missing.any():
+            x = x[~missing]
+        if not x.size and (args["lower_bound"] is None or args["upper_bound"] is None):
+            raise ValueError("cannot infer spline bounds without observed values")
         if args["df"] is None and args["knots"] is None:
             raise ValueError("must specify either df or knots")
         order = args["degree"] + 1
@@ -224,6 +233,10 @@ class BS(object):
                         )
                     )
             else:
+                if n_inner_knots and not x.size:
+                    raise ValueError(
+                        "cannot infer spline knots without observed values"
+                    )
                 # Need to compute inner knots
                 knot_quantiles = np.linspace(0, 1, n_inner_knots + 2)[1:-1]
                 inner_knots = _R_compat_quantile(x, knot_quantiles)
@@ -360,6 +373,37 @@ def test_bs_0degree():
     result_int = bs(x, knots=[1, 4], degree=0, include_intercept=True)
     result_no_int = bs(x, knots=[1, 4], degree=0, include_intercept=False)
     assert np.array_equal(result_int[:, 1:], result_no_int)
+
+
+def test_bs_missing_values():
+    import pytest
+    from patsy import PatsyError, dmatrix
+
+    x = np.array([0.0, 1.0, np.nan, 3.0, 4.0, 5.0, 6.0, 7.0])
+    valid = x[~np.isnan(x)]
+    for formula in ("bs(x, 3)", "bs(x, 5)", "bs(x, 2, degree=0)"):
+        result = dmatrix(formula, {"x": x}, NA_action="drop")
+        expected = dmatrix(formula, {"x": valid})
+        np.testing.assert_allclose(result, expected)
+        with pytest.raises(PatsyError, match="missing values"):
+            dmatrix(formula, {"x": x}, NA_action="raise")
+
+
+def test_bs_all_missing():
+    import pytest
+
+    with pytest.raises(ValueError, match="cannot infer spline bounds"):
+        bs([np.nan], df=3)
+    with pytest.raises(ValueError, match="cannot infer spline knots"):
+        bs([np.nan], df=4, lower_bound=0, upper_bound=1)
+    assert np.isnan(bs([np.nan], df=3, lower_bound=0, upper_bound=1)).all()
+
+
+def test_bs_missing_values_outside_bounds():
+    import pytest
+
+    with pytest.raises(NotImplementedError):
+        bs([np.nan, -1, 1, 2], df=3, lower_bound=0)
 
 
 def test_bs_errors():
