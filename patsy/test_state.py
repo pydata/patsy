@@ -4,7 +4,7 @@
 
 import numpy as np
 
-from patsy.state import Center, Standardize, center
+from patsy.state import Center, Standardize, center, standardize
 from patsy.util import atleast_2d_column_default
 
 
@@ -205,3 +205,40 @@ def test_Standardize():
         ddof=1,
     )
     check_stateful(Standardize, True, r20, r20, center=False, rescale=False, ddof=1)
+
+
+def test_center_standardize_large_values():
+    # The small differences between large values must survive: the
+    # statistics are memorized in a wide dtype, and the transform must
+    # not round the data/mean to float64 (or float32) before
+    # subtracting. Exact answers: mean is 2**62 + 1, sd is 1.
+    from patsy.util import widest_float
+
+    if np.dtype(widest_float) == np.dtype(np.float64):
+        # No wider float available on this platform (e.g. Windows), so
+        # int64 values this large cannot be represented exactly.
+        return
+    x = np.array([2**62, 2**62 + 2], dtype=np.int64)
+    assert np.array_equal(center(x), [-1.0, 1.0])
+    assert np.array_equal(standardize(x), [-1.0, 1.0])
+    # Same for float32 input (output dtype is preserved):
+    x32 = np.array([2**30, 2**30 + 128], dtype=np.float32)
+    result = center(x32)
+    assert result.dtype == np.dtype(np.float32)
+    assert np.array_equal(result, [-64.0, 64.0])
+
+    from patsy.util import have_pandas
+
+    if have_pandas:
+        import pandas
+
+        # Mixed-dtype DataFrame: the int64 column must not be squeezed
+        # through float64 on its way to the wide dtype.
+        df = pandas.DataFrame({"x": x, "y": [1.0, 3.0]})
+        assert np.array_equal(np.asarray(center(df)), [[-1.0, -1.0], [1.0, 1.0]])
+        assert np.array_equal(
+            np.asarray(standardize(df)), [[-1.0, -1.0], [1.0, 1.0]]
+        )
+        s = pandas.Series(x, index=["a", "b"])
+        assert np.array_equal(np.asarray(center(s)), [-1.0, 1.0])
+        assert np.array_equal(np.asarray(standardize(s)), [-1.0, 1.0])

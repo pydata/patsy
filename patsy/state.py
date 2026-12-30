@@ -29,12 +29,17 @@ import numpy as np
 from patsy.util import (
     atleast_2d_column_default,
     asarray_or_pandas,
+    have_pandas,
     pandas_friendly_reshape,
     wide_dtype_for,
+    widest_float,
     safe_issubdtype,
     no_pickling,
     assert_no_pickling,
 )
+
+if have_pandas:
+    import pandas
 
 # These are made available in the patsy.* namespace
 __all__ = [
@@ -59,6 +64,44 @@ def stateful_transform(class_):
 
     stateful_transform_wrapper.__patsy_stateful_transform__ = class_
     return stateful_transform_wrapper
+
+
+def _wrap_like(values, x_2d):
+    # Put a plain ndarray result back into a DataFrame with the same
+    # index/columns as the (pandas) input, if there was one.
+    if have_pandas and isinstance(x_2d, pandas.DataFrame):
+        return pandas.DataFrame(values, index=x_2d.index, columns=x_2d.columns)
+    return values
+
+
+def _as_wide_2d(x):
+    """Return (values, x_2d): x as a 2-d ndarray in the wide dtype used
+    for memorizing statistics, plus the 2-d form of the original input
+    (a DataFrame if x was pandas, for index/column preservation).
+
+    Converting column-by-column matters for DataFrames with mixed
+    dtypes: np.asarray(df) first squeezes everything into float64,
+    which rounds large int64 values before they can be widened.
+    """
+    x_2d = atleast_2d_column_default(x, preserve_pandas=True)
+    arr_dtype = np.asarray(x_2d).dtype
+    if arr_dtype == object:
+        wide_dt = widest_float
+    else:
+        wide_dt = wide_dtype_for(np.asarray(x_2d))
+    if have_pandas and isinstance(x_2d, pandas.DataFrame):
+        if x_2d.shape[1] == 0:
+            values = np.empty(x_2d.shape, dtype=wide_dt)
+        else:
+            values = np.column_stack(
+                [
+                    np.asarray(x_2d.iloc[:, i], dtype=wide_dt)
+                    for i in range(x_2d.shape[1])
+                ]
+            )
+    else:
+        values = np.asarray(x_2d, dtype=wide_dt)
+    return values, x_2d
 
 
 # class NonIncrementalStatefulTransform(object):
@@ -104,9 +147,9 @@ class Center(object):
         self._count = 0
 
     def memorize_chunk(self, x):
-        x = atleast_2d_column_default(x)
+        x, _ = _as_wide_2d(x)
         self._count += x.shape[0]
-        this_total = np.sum(x, 0, dtype=wide_dtype_for(x))
+        this_total = np.sum(x, 0)
         # This is to handle potentially multi-column x's:
         if self._sum is None:
             self._sum = this_total
@@ -118,17 +161,20 @@ class Center(object):
 
     def transform(self, x):
         x = asarray_or_pandas(x)
-        # This doesn't copy data unless our input is a DataFrame that has
-        # heterogeneous types. And in that case we're going to be munging the
-        # types anyway, so copying isn't a big deal.
         x_arr = np.asarray(x)
-        if safe_issubdtype(x_arr.dtype, np.integer):
+        if safe_issubdtype(x_arr.dtype, np.integer) or x_arr.dtype == object:
             dt = float
         else:
             dt = x_arr.dtype
-        mean_val = np.asarray(self._sum / self._count, dtype=dt)
-        centered = atleast_2d_column_default(x, preserve_pandas=True) - mean_val
-        return pandas_friendly_reshape(centered, x.shape)
+        # Subtract in the wide dtype used to memorize the sum, and only
+        # cast back afterwards. Casting the mean (or the data) to the
+        # output dtype first loses the small differences between large
+        # values: e.g. centering int64 values [2**62, 2**62 + 2] used to
+        # give [0, 0] instead of [-1, 1].
+        mean_val = self._sum / self._count
+        values, x_2d = _as_wide_2d(x)
+        centered = (values - mean_val).astype(dt)
+        return pandas_friendly_reshape(_wrap_like(centered, x_2d), x.shape)
 
     __getstate__ = no_pickling
 
@@ -164,10 +210,10 @@ class Standardize(object):
         self.current_M2 = None
 
     def memorize_chunk(self, x, center=True, rescale=True, ddof=0):
-        x = atleast_2d_column_default(x)
+        x, _ = _as_wide_2d(x)
         if self.current_mean is None:
-            self.current_mean = np.zeros(x.shape[1], dtype=wide_dtype_for(x))
-            self.current_M2 = np.zeros(x.shape[1], dtype=wide_dtype_for(x))
+            self.current_mean = np.zeros(x.shape[1], dtype=x.dtype)
+            self.current_M2 = np.zeros(x.shape[1], dtype=x.dtype)
         # XX this can surely be vectorized but I am feeling lazy:
         for i in range(x.shape[0]):
             self.current_n += 1
@@ -183,13 +229,18 @@ class Standardize(object):
         # input is single- or extended-precision or complex. But I got all
         # tangled up in knots trying to do that without breaking something
         # else (e.g. by requiring an extra copy).
-        x = asarray_or_pandas(x, copy=True, dtype=float)
-        x_2d = atleast_2d_column_default(x, preserve_pandas=True)
+        # The arithmetic itself is done in the wide dtype used to memorize
+        # the mean/variance, and only cast to double afterwards: casting
+        # the data to double first loses the small differences between
+        # large values, e.g. standardizing int64 [2**62, 2**62 + 2] used
+        # to give [-1, -1] instead of [-1, 1].
+        values, x_2d = _as_wide_2d(x)
         if center:
-            x_2d -= self.current_mean
+            values = values - self.current_mean
         if rescale:
-            x_2d /= np.sqrt(self.current_M2 / (self.current_n - ddof))
-        return pandas_friendly_reshape(x_2d, x.shape)
+            values = values / np.sqrt(self.current_M2 / (self.current_n - ddof))
+        values = values.astype(float)
+        return pandas_friendly_reshape(_wrap_like(values, x_2d), np.shape(x))
 
     __getstate__ = no_pickling
 
