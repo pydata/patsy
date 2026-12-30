@@ -236,9 +236,7 @@ def test_center_standardize_large_values():
         # through float64 on its way to the wide dtype.
         df = pandas.DataFrame({"x": x, "y": [1.0, 3.0]})
         assert np.array_equal(np.asarray(center(df)), [[-1.0, -1.0], [1.0, 1.0]])
-        assert np.array_equal(
-            np.asarray(standardize(df)), [[-1.0, -1.0], [1.0, 1.0]]
-        )
+        assert np.array_equal(np.asarray(standardize(df)), [[-1.0, -1.0], [1.0, 1.0]])
         s = pandas.Series(x, index=["a", "b"])
         assert np.array_equal(np.asarray(center(s)), [-1.0, 1.0])
         assert np.array_equal(np.asarray(standardize(s)), [-1.0, 1.0])
