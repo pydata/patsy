@@ -524,11 +524,13 @@ class EvalFactor(object):
         state["eval_code"] = eval_code
         # paranoia: verify that none of our new names appeared anywhere in the
         # original code
-        if has_bare_variable_reference(state["transforms"], self.code):
-            raise PatsyError(
-                "names of this form are reserved for internal use (%s)" % (token,),
-                token.origin,
-            )
+        for reserved_name in state["transforms"]:
+            if has_bare_variable_reference({reserved_name}, self.code):
+                raise PatsyError(
+                    "names of this form are reserved for internal use (%s)"
+                    % (reserved_name,),
+                    self.origin,
+                )
         # Pull out all the '_patsy_stobj0__center__.transform(x)' pieces
         # to make '_patsy_stobj0__center__.memorize_chunk(x)' pieces
         state["memorize_code"] = {}
