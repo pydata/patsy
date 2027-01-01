@@ -41,6 +41,9 @@ def _get_natural_f(knots):
         raise ImportError("Cubic spline functionality requires scipy.")
 
     h = knots[1:] - knots[:-1]
+    if knots.size == 2:
+        # Only the endpoints remain and both second derivatives are zero.
+        return np.zeros((2, 2))
     diag = (h[:-1] + h[1:]) / 3.0
     ul_diag = h[1:-1] / 6.0
     banded_b = np.array([np.r_[0.0, ul_diag], diag, np.r_[ul_diag, 0.0]])
@@ -113,22 +116,24 @@ def _get_cyclic_f(knots):
     b = np.zeros((n, n))
     d = np.zeros((n, n))
 
+    # On a one- or two-interval cycle the left and right neighbours
+    # coincide. Accumulate their contributions instead of overwriting.
     b[0, 0] = (h[n - 1] + h[0]) / 3.0
-    b[0, n - 1] = h[n - 1] / 6.0
-    b[n - 1, 0] = h[n - 1] / 6.0
+    b[0, n - 1] += h[n - 1] / 6.0
+    b[n - 1, 0] += h[n - 1] / 6.0
 
     d[0, 0] = -1.0 / h[0] - 1.0 / h[n - 1]
-    d[0, n - 1] = 1.0 / h[n - 1]
-    d[n - 1, 0] = 1.0 / h[n - 1]
+    d[0, n - 1] += 1.0 / h[n - 1]
+    d[n - 1, 0] += 1.0 / h[n - 1]
 
     for i in range(1, n):
         b[i, i] = (h[i - 1] + h[i]) / 3.0
-        b[i, i - 1] = h[i - 1] / 6.0
-        b[i - 1, i] = h[i - 1] / 6.0
+        b[i, i - 1] += h[i - 1] / 6.0
+        b[i - 1, i] += h[i - 1] / 6.0
 
         d[i, i] = -1.0 / h[i - 1] - 1.0 / h[i]
-        d[i, i - 1] = 1.0 / h[i - 1]
-        d[i - 1, i] = 1.0 / h[i - 1]
+        d[i, i - 1] += 1.0 / h[i - 1]
+        d[i - 1, i] += 1.0 / h[i - 1]
 
     return np.linalg.solve(b, d)
 
