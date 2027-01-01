@@ -259,6 +259,20 @@ class Poly(object):
         scores = self.scores
         if scores is None:
             scores = np.arange(n)
+        else:
+            scores = np.asarray(scores)
+            if (
+                scores.ndim == 1
+                and scores.size
+                and scores.dtype.kind in "iu"
+                and scores.dtype.itemsize == 8
+                and abs(int(scores[0])) >= 2**52
+            ):
+                # Keep small integer gaps exact before conversion to float.
+                origin = int(scores[0])
+                shifted = [int(value) - origin for value in scores]
+                if max(shifted) - min(shifted) <= 2**52:
+                    scores = shifted
         scores = np.asarray(scores, dtype=float)
         if len(scores) != n:
             raise PatsyError(
@@ -640,3 +654,16 @@ def code_contrast_matrix(intercept, levels, contrast, default=None):
         return contrast.code_with_intercept(levels)
     else:
         return contrast.code_without_intercept(levels)
+
+
+def test_Poly_large_integer_offset():
+    levels = list("abcd")
+    expected = np.array([-3.0, -1.0, 1.0, 3.0]) / np.sqrt(20.0)
+    column = np.arange(4, dtype=np.int64)[:, None]
+    ordinary = Poly(column).code_without_intercept(levels).matrix
+    np.testing.assert_allclose(ordinary[:, 0], expected)
+    for origin in (2**60, -(2**60), 2**63):
+        scores = [origin + i for i in range(4)]
+        matrix = Poly(scores).code_without_intercept(levels).matrix
+        np.testing.assert_allclose(matrix[:, 0], expected)
+        np.testing.assert_allclose(matrix.T @ matrix, np.eye(3), atol=1e-14)
